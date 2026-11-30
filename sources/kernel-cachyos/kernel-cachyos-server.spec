@@ -24,6 +24,7 @@
 # Build a minimal a kernel via modprobed.db
 # file to reduce build times
 %define _build_minimal 0
+%define _build_minimal 0
 
 # Builds the kernel with clang and enables
 # ThinLTO
@@ -54,7 +55,7 @@
 # Valid values are 1-4
 # An invalid value will continue and use
 # x86_64_v3
-%define _x86_64_lvl 2
+%define _x86_64_lvl 4
 
 # Define variables for directory paths
 # to be used during packaging
