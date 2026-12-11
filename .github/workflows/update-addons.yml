@@ -1,0 +1,259 @@
+name: Update addons
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - name: Update released addon versions
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re
+          import subprocess
+          from pathlib import Path
+
+          RELEASE_PACKAGES = {
+              "sources/akmods/akmods.spec": "https://github.com/1Naim/akmods.git",
+              "sources/ananicy-cpp/ananicy-cpp.spec": "https://gitlab.com/ananicy-cpp/ananicy-cpp.git",
+              "sources/ananicy-cpp/cachyos-ananicy-rules.spec": "https://github.com/CachyOS/ananicy-rules.git",
+              "sources/cachyos-settings/cachyos-settings.spec": "https://github.com/CachyOS/CachyOS-Settings.git",
+              "sources/scx-manager/scx-manager.spec": "https://github.com/CachyOS/scx-manager.git",
+              "sources/scx-scheds/scx-scheds.spec": "https://github.com/sched-ext/scx.git",
+              "sources/scx-tools/scx-tools.spec": "https://github.com/sched-ext/scx-loader.git",
+          }
+          RELEASE_TAG_PATTERN = re.compile(r"^v?(\d+(?:\.\d+){1,2})$")
+
+
+          def git_output(*args):
+              result = subprocess.run(
+                  ["git", *args],
+                  check=True,
+                  text=True,
+                  capture_output=True,
+              )
+              return result.stdout.strip()
+
+
+          def remote_tags(repository):
+              output = git_output("ls-remote", "--tags", "--refs", repository)
+              return [line.rsplit("/", 1)[-1] for line in output.splitlines()]
+
+
+          def version_key(version):
+              parts = tuple(int(part) for part in version.split("."))
+              return parts + (0,) * (3 - len(parts))
+
+
+          def reset_release(content, path):
+              updated, count = re.subn(
+                  r"(?m)^([ \t]*Release:[ \t]*)\d+([^\r\n]*)$",
+                  lambda match: f"{match.group(1)}1{match.group(2)}",
+                  content,
+              )
+              if count != 1:
+                  raise RuntimeError(
+                      f"Expected exactly one Release field in {path}, found {count}"
+                  )
+              return updated
+
+
+          def update_release_package(relative_path, repository):
+              versions = [
+                  match.group(1)
+                  for tag in remote_tags(repository)
+                  if (match := RELEASE_TAG_PATTERN.fullmatch(tag))
+              ]
+              if not versions:
+                  raise RuntimeError(f"No stable version tags found for {repository}")
+              latest = max(versions, key=version_key)
+              path = Path(relative_path)
+              content = path.read_text()
+              current_match = re.search(
+                  r"(?m)^([ \t]*Version:[ \t]*)(\d+(?:\.\d+){1,2})([ \t]*)$",
+                  content,
+              )
+              if current_match is None:
+                  raise RuntimeError(f"Expected a numeric Version field in {path}")
+              current = current_match.group(2)
+              if version_key(latest) <= version_key(current):
+                  return
+              updated, count = re.subn(
+                  r"(?m)^([ \t]*Version:[ \t]*)"
+                  + re.escape(current)
+                  + r"([ \t]*)$",
+                  lambda match: f"{match.group(1)}{latest}{match.group(2)}",
+                  content,
+              )
+              if count != 1:
+                  raise RuntimeError(
+                      f"Expected exactly one Version field in {path}, found {count}"
+                  )
+              updated = reset_release(updated, path)
+              path.write_text(updated)
+              print(f"Updated {relative_path}: {current} -> {latest}; Release reset to 1")
+
+
+          for relative_path, repository in RELEASE_PACKAGES.items():
+              update_release_package(relative_path, repository)
+          PY
+
+      - name: Update scx git package versions and commits
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          tmpdir="$(mktemp -d)"
+          trap 'rm -rf "$tmpdir"' EXIT
+          git init --quiet "$tmpdir"
+
+          update_spec() {
+            local repository="$1"
+            local spec="$2"
+            local commit commitdate latest_version
+
+            git -C "$tmpdir" fetch --quiet --depth=1 \
+              "https://github.com/${repository}.git" HEAD
+            commit="$(git -C "$tmpdir" rev-parse FETCH_HEAD)"
+            commitdate="$(git -C "$tmpdir" show -s --format=%cs FETCH_HEAD | tr -d '-')"
+            latest_version="$(
+              git ls-remote --tags --refs "https://github.com/${repository}.git" |
+                python3 -c '
+          import re
+          import sys
+
+          versions = []
+          for line in sys.stdin:
+              fields = line.split()
+              if not fields:
+                  continue
+              match = re.fullmatch(
+                  r"refs/tags/v?(\d+(?:\.\d+){1,2})",
+                  fields[-1],
+              )
+              if match:
+                  versions.append(match.group(1))
+
+          if not versions:
+              raise SystemExit("No stable version tags found")
+
+          def version_key(version):
+              parts = tuple(int(part) for part in version.split("."))
+              return parts + (0,) * (3 - len(parts))
+
+          print(max(versions, key=version_key))
+          '
+            )"
+
+            python3 - "$spec" "$commitdate" "$commit" "$latest_version" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          path = pathlib.Path(sys.argv[1])
+          commitdate, commit, latest_version = sys.argv[2:]
+          content = path.read_text()
+          original_content = content
+
+          def global_value(name):
+              matches = re.findall(rf"(?m)^%global {name} ([^\r\n]+)$", content)
+              if len(matches) != 1:
+                  raise SystemExit(
+                      f"Expected exactly one %global {name} in {path}, found {len(matches)}"
+                  )
+              return matches[0]
+
+          previous_commitdate = global_value("commitdate")
+          previous_commit = global_value("commit")
+          revision = int(global_value("revision"))
+          if commitdate != previous_commitdate:
+              revision = 1
+          elif commit != previous_commit:
+              revision += 1
+
+          for name, value in (
+              ("commitdate", commitdate),
+              ("commit", commit),
+              ("revision", str(revision)),
+          ):
+              content, replacements = re.subn(
+                  rf"(?m)^(%global {name} ).+$",
+                  rf"\g<1>{value}",
+                  content,
+              )
+              if replacements != 1:
+                  raise SystemExit(
+                      f"Expected exactly one %global {name} in {path}, found {replacements}"
+                  )
+
+          version_pattern = re.compile(
+              r"(?m)^([ \t]*Version:[ \t]*)"
+              r"(\d+(?:\.\d+){1,2})"
+              r"(\.%\{commitdate\}\.%\{revision\}\.git\.%\{shortcommit\})"
+              r"([ \t]*)$"
+          )
+          version_match = version_pattern.search(content)
+          if version_match is None:
+              raise SystemExit(f"Expected exactly one git Version field in {path}")
+
+          content, replacements = version_pattern.subn(
+              lambda match: (
+                  f"{match.group(1)}{latest_version}"
+                  f"{match.group(3)}{match.group(4)}"
+              ),
+              content,
+          )
+          if replacements != 1:
+              raise SystemExit(
+                  f"Expected exactly one git Version field in {path}, "
+                  f"found {replacements}"
+              )
+
+          if content != original_content:
+              content, replacements = re.subn(
+                  r"(?m)^([ \t]*Release:[ \t]*)\d+([^\r\n]*)$",
+                  lambda match: f"{match.group(1)}1{match.group(2)}",
+                  content,
+              )
+              if replacements != 1:
+                  raise SystemExit(
+                      f"Expected exactly one Release field in {path}, "
+                      f"found {replacements}"
+                  )
+              print(f"Updated {path}; Release reset to 1")
+
+          path.write_text(content)
+          PY
+          }
+
+          update_spec sched-ext/scx-loader sources/scx-tools-git/scx-tools-git.spec
+          update_spec sched-ext/scx sources/scx-scheds-git/scx-scheds-git.spec
+
+      - name: Commit and push updates
+        uses: iarekylew00t/verified-bot-commit@v2
+        with:
+          ref: refs/heads/master
+          message: "chore: update addon sources"
+          files: |
+            sources/akmods/akmods.spec
+            sources/ananicy-cpp/ananicy-cpp.spec
+            sources/ananicy-cpp/cachyos-ananicy-rules.spec
+            sources/cachyos-settings/cachyos-settings.spec
+            sources/scx-manager/scx-manager.spec
+            sources/scx-scheds-git/scx-scheds-git.spec
+            sources/scx-scheds/scx-scheds.spec
+            sources/scx-tools-git/scx-tools-git.spec
+            sources/scx-tools/scx-tools.spec
+          if-no-commit: info

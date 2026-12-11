@@ -1,6 +1,6 @@
 %global _default_patch_fuzz 2
-%global commitdate 20261021
-%global commit b7ae70f97d3d446b8dcaf8bc828e6f34007771fb
+%global commitdate 20261211
+%global commit e27fe7ecccd881d02a5bb58c5a8512cb764eda1f
 %global revision 1
 %global shortcommit %(c=%{commit}; echo ${c:0:7})
 
@@ -11,7 +11,7 @@
 %endif
 
 Name:           scx-scheds-git
-Version:        1.1.4.%{commitdate}.%{revision}.git.%{shortcommit}
+Version:        1.1.5.%{commitdate}.%{revision}.git.%{shortcommit}
 Release:        1%{?dist}
 Summary:        Sched_ext Schedulers and Tools
 
@@ -24,9 +24,9 @@ BuildRequires:  git
 BuildRequires:  python
 BuildRequires:  cargo
 BuildRequires:  rust
-BuildRequires:  clang >= 17
-BuildRequires:  llvm >= 17
-BuildRequires:  lld >= 17
+BuildRequires:  clang >= 22
+BuildRequires:  llvm >= 22
+BuildRequires:  lld >= 22
 BuildRequires:  elfutils-libelf
 BuildRequires:  elfutils-libelf-devel
 BuildRequires:  zlib
