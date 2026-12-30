@@ -10,10 +10,10 @@
 %undefine _include_frame_pointers
 
 # Linux Kernel Versions
-%define _basekver 7.3
-%define _stablekver 8
+%define _basekver 7.4
+%define _stablekver 0
 # CachyOS Linux Kernel Release from https://github.com/CachyOS/linux/releases
-%define _cachyos_release 1
+%define _cachyos_release 5
 
 %define _rpmver %{version}-%{release}
 %define _kver %{_rpmver}.%{_arch}
