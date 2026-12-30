@@ -10,10 +10,10 @@
 %undefine _include_frame_pointers
 
 # Linux Kernel Versions
-%define _basekver 7.3
-%define _stablekver 8
+%define _basekver 7.4
+%define _stablekver 0
 # CachyOS Linux Kernel Release from https://github.com/CachyOS/linux/releases
-%define _cachyos_release 1
+%define _cachyos_release 5
 
 %define _rpmver %{version}-%{release}
 %define _kver %{_rpmver}.%{_arch}
@@ -131,7 +131,6 @@ Patch0:         %{_patch_src}/sched/0001-bore-cachy.patch
 Patch1:         %{_patch_src}/misc/dkms-clang.patch
 %endif
 
-Patch4: https://raw.githubusercontent.com/funkemunky/copr-linux-cachyos/refs/heads/hp-kernel/sources/patches/0001-cs35l41-hp-omnibook-103c8e60.patch
 Patch5: https://raw.githubusercontent.com/funkemunky/copr-linux-cachyos/refs/heads/hp-kernel/sources/patches/0002-cs-amp-lib-prefer-cirrus-calibration-efi.patch
 
 
